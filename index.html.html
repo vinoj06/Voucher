@@ -1,0 +1,667 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GRN Excel Viewer (Fixed)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/xlsx/dist/xlsx.full.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+    <style>
+        @import url('https://rsms.me/inter/inter.css');
+        html { font-family: 'Inter', sans-serif; }
+        @supports (font-variation-settings: normal) {
+          html { font-family: 'Inter var', sans-serif; }
+        }
+
+        body {
+            font-family: 'Inter', 'Inter var', sans-serif;
+            background-color: #f4f7f6;
+        }
+        /* Custom scrollbar styles */
+        ::-webkit-scrollbar { width: 8px; height: 8px; }
+        ::-webkit-scrollbar-track { background: #e2e8f0; border-radius: 10px; }
+        ::-webkit-scrollbar-thumb { background: #94a3b8; border-radius: 10px; }
+        ::-webkit-scrollbar-thumb:hover { background: #64748b; }
+
+        /* Table styling */
+        table { border-collapse: separate; border-spacing: 0; width: 100%; }
+        th, td { padding: 0.75rem 1rem; text-align: left; white-space: nowrap; }
+        th { background-color: #e2e8f0; font-weight: 600; color: #1e293b; position: sticky; top: 0; z-index: 10; }
+        tbody tr:nth-child(even) { background-color: #f8fafc; }
+        tbody tr:hover { background-color: #eef2ff !important; }
+
+        /* Message box styling */
+        #messageBox {
+            visibility: hidden; opacity: 0;
+            transition: visibility 0s, opacity 0.3s linear;
+        }
+        #messageBox.show { visibility: visible; opacity: 1; }
+        
+        /* --- PDF Preview Modal --- */
+        #pdfPreviewModal {
+            display: none; /* Hidden by default */
+            position: fixed;
+            z-index: 100;
+            left: 0;
+            top: 0;
+            width: 100%;
+            height: 100%;
+            background-color: rgba(0,0,0,0.8);
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+        }
+        #pdfPreviewModal.show {
+            display: flex;
+        }
+        .preview-toolbar {
+            width: 100%;
+            background-color: #1f2937;
+            padding: 1rem;
+            display: flex;
+            justify-content: center;
+            gap: 1rem;
+        }
+        .preview-content {
+            width: 100%;
+            height: calc(100% - 60px);
+            overflow-y: auto;
+            padding: 2rem;
+            background-color: #52525b;
+        }
+        
+        /* This class is for the container of each form in the preview */
+        .claim-form-container {
+            background: white;
+            margin-bottom: 2rem;
+        }
+
+        /* Print-specific styles */
+        @media print {
+            body, html {
+                margin: 0;
+                padding: 0;
+            }
+            .no-print, #pdfPreviewModal .preview-toolbar {
+                display: none !important;
+            }
+            #pdfPreviewModal, .preview-content {
+                position: static;
+                width: auto;
+                height: auto;
+                overflow: visible;
+                background: transparent;
+                padding: 0;
+            }
+            .claim-form-container {
+                margin: 0;
+                border: initial;
+                border-radius: initial;
+                width: initial;
+                min-height: initial;
+                box-shadow: initial;
+                background: initial;
+                page-break-after: always;
+            }
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col items-center p-4 bg-gray-50 text-gray-800">
+
+    <div class="container mx-auto bg-white shadow-lg rounded-xl p-6 md:p-8 w-full max-w-7xl no-print">
+        <h1 class="text-3xl font-bold text-center mb-6 text-gray-900">GRN Excel Viewer</h1>
+
+        <div class="flex flex-col md:flex-row items-center justify-between gap-4 mb-8">
+            <div class="flex items-center gap-4">
+                <label for="excelFileInput" class="cursor-pointer bg-blue-600 hover:bg-blue-700 text-white font-semibold py-3 px-6 rounded-full shadow-md transition duration-300 ease-in-out transform hover:scale-105">
+                    <input type="file" id="excelFileInput" accept=".xlsx, .xls" class="hidden">
+                    Load GRN Excel
+                </label>
+                <span id="fileNameDisplay" class="text-gray-600 text-sm italic">No file selected</span>
+            </div>
+            <div class="flex flex-wrap justify-center md:justify-end gap-2">
+                 <button id="orderExecutionBtn" class="bg-indigo-600 hover:bg-indigo-700 text-white font-semibold py-2 px-5 rounded-full shadow-md transition duration-300">Order Execution</button>
+                 <button id="paymentApprovalBtn" class="bg-green-600 hover:bg-green-700 text-white font-semibold py-2 px-5 rounded-full shadow-md transition duration-300">Payment Approval</button>
+                 <button id="createClaimFormBtn" class="bg-red-600 hover:bg-red-700 text-white font-semibold py-2 px-5 rounded-full shadow-md transition duration-300">Create Claim Form</button>
+            </div>
+        </div>
+
+        <div id="messageBox" class="fixed inset-0 bg-gray-900 bg-opacity-75 flex items-center justify-center p-4 z-50 hidden">
+            <div class="bg-white rounded-lg shadow-xl p-6 max-w-sm w-full text-center">
+                <h3 id="messageTitle" class="text-xl font-semibold mb-3 text-gray-900"></h3>
+                <p id="messageContent" class="text-gray-700 mb-6"></p>
+                <button id="closeMessageBox" class="bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 px-4 rounded-lg transition duration-200">OK</button>
+            </div>
+        </div>
+
+        <div class="overflow-auto rounded-lg shadow-inner border border-gray-200" style="max-height: calc(100vh - 250px);">
+            <table id="grnTable" class="min-w-full divide-y divide-gray-200">
+                <thead class="bg-gray-100">
+                    <tr></tr>
+                </thead>
+                <tbody id="grnTableBody" class="bg-white divide-y divide-gray-100">
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <div id="pdfPreviewModal">
+        <div class="preview-toolbar no-print">
+            <button id="savePdfBtn" class="bg-green-600 hover:bg-green-700 text-white font-bold py-2 px-4 rounded-lg">Save as PDF</button>
+            <button id="closePreviewBtn" class="bg-gray-600 hover:bg-gray-700 text-white font-bold py-2 px-4 rounded-lg">Close</button>
+        </div>
+        <div id="previewContent" class="preview-content">
+            </div>
+    </div>
+
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            const App = {
+                state: {
+                    loadedData: [],
+                    rawHeaders: [],
+                    supplierColorMap: {},
+                    currentColorIndex: 0,
+                },
+                config: {
+                    dataColumnHeadings: [ "File No / My No", "Subject", "Supplier", "Order No", "Order Date", "GRR Date", "GRR No", "Goods", "Qty", "Unit", "Rate", "Amount", "VAT Available (Yes / No)", "Stamp Duty Applicable" ],
+                    excelColumnMap: { "file no / my no": ["file no", "my no", "file_no", "my_no", "file no/my no", "file-no", "my-no", "fileno", "myno", "file num", "my num", "file#", "my#", "document no", "reference no"], "subject": ["subject", "description"], "supplier": ["supplier", "vendor"], "order no": ["order no", "order_no", "order#", "po no", "purchase order no"], "order date": ["order date", "order_date", "po date"], "grr date": ["grr date", "grr_date", "grn date", "goods received date"], "grr no": ["grr no", "grr_no", "grn no", "goods received no"], "goods": ["goods", "item", "description", "item description", "product"], "qty": ["qty", "quantity", "quant"], "unit": ["unit", "unit of measure"], "rate": ["rate", "unit rate", "price"], "amount": ["amount", "total amount", "line total", "extended price"], "vat available (yes / no)": ["vat available", "vat available (yes/no)", "vat_available", "vat", "taxable"], "stamp duty applicable": ["stamp duty applicable", "stamp_duty_applicable", "stamp duty", "duty"] },
+                    dateColumns: ["Order Date", "GRR Date"],
+                    monetaryColumns: ["Rate", "Amount"],
+                    colorPalette: [ "#e0e0ff", "#ffe0e0", "#e0ffe0", "#ffffe0", "#e8f0f0", "#f0e8e8", "#d0f0ff", "#ffd0f0", "#f0ffd0", "#d0fff0", "#f5f5dc", "#add8e6", "#dda0dd", "#90ee90" ],
+                },
+                elements: {
+                    fileInput: document.getElementById('excelFileInput'),
+                    fileNameDisplay: document.getElementById('fileNameDisplay'),
+                    tableHead: document.querySelector('#grnTable thead tr'),
+                    tableBody: document.getElementById('grnTableBody'),
+                    messageBox: { container: document.getElementById('messageBox'), title: document.getElementById('messageTitle'), content: document.getElementById('messageContent'), closeBtn: document.getElementById('closeMessageBox'), },
+                    buttons: { orderExecution: document.getElementById('orderExecutionBtn'), paymentApproval: document.getElementById('paymentApprovalBtn'), createClaimForm: document.getElementById('createClaimFormBtn'), },
+                    pdfPreview: { modal: document.getElementById('pdfPreviewModal'), content: document.getElementById('previewContent'), saveBtn: document.getElementById('savePdfBtn'), closeBtn: document.getElementById('closePreviewBtn'), }
+                },
+
+                init() {
+                    this.setupEventListeners();
+                    this.ui.clearTable();
+                },
+
+                setupEventListeners() {
+                    this.elements.fileInput.addEventListener('change', this.handlers.onFileChange.bind(this));
+                    this.elements.messageBox.closeBtn.addEventListener('click', this.ui.hideMessageBox.bind(this));
+                    this.elements.buttons.orderExecution.addEventListener('click', this.handlers.onOrderExecutionClick.bind(this));
+                    this.elements.buttons.paymentApproval.addEventListener('click', this.handlers.onPaymentApprovalClick.bind(this));
+                    this.elements.buttons.createClaimForm.addEventListener('click', this.handlers.onCreateClaimFormClick.bind(this));
+                    this.elements.pdfPreview.closeBtn.addEventListener('click', this.ui.hidePdfPreview.bind(this));
+                    this.elements.pdfPreview.saveBtn.addEventListener('click', this.handlers.onSavePdfClick.bind(this));
+                },
+
+                handlers: {
+                    onFileChange(event) {
+                        const file = event.target.files[0];
+                        if (!file) { this.ui.updateFileName("No file selected"); this.ui.clearTable(); return; }
+                        this.ui.updateFileName(file.name);
+                        const reader = new FileReader();
+                        reader.onload = (e) => {
+                            try {
+                                const data = new Uint8Array(e.target.result);
+                                const workbook = XLSX.read(data, { type: 'array', cellDates: true });
+                                const worksheet = workbook.Sheets[workbook.SheetNames[0]];
+                                const rawHeaders = XLSX.utils.sheet_to_json(worksheet, { header: 1 })[0] || [];
+                                const sheetData = XLSX.utils.sheet_to_json(worksheet);
+                                if (sheetData.length === 0) { this.ui.showMessageBox("Error", "The Excel file is empty or has no data rows."); this.ui.clearTable(); return; }
+                                this.state.rawHeaders = rawHeaders.map(h => String(h).trim());
+                                this.state.loadedData = sheetData;
+                                this.ui.populateTable(this.state.loadedData);
+                            } catch (error) { this.ui.showMessageBox("File Read Error", `Could not process the Excel file. Error: ${error.message}`); this.ui.clearTable(); }
+                        };
+                        reader.readAsArrayBuffer(file);
+                    },
+                    
+                    onOrderExecutionClick() {
+                        const selectedRows = this.utils.getSelectedRowsData();
+                        if (selectedRows.length === 0) {
+                            this.ui.showMessageBox("Info", "Please select at least one row to process.");
+                            return;
+                        }
+
+                        const ordersGrouped = this.utils.groupRowsByColumn(selectedRows, "Order No");
+                        if (Object.keys(ordersGrouped).length === 0) {
+                           this.ui.showMessageBox("Warning", "No valid orders found. Check if 'Order No' has values for the selected items.");
+                           return;
+                        }
+
+                        let htmlOutput = "";
+                        for (const orderNo in ordersGrouped) {
+                            const items = ordersGrouped[orderNo];
+                            const firstItem = items[0];
+                            const orderDate = firstItem[this.utils.findExcelColumn("Order Date")];
+                            const supplier = firstItem[this.utils.findExcelColumn("Supplier")];
+                            
+                            const orderData = { orderNumber: orderNo, orderDate, supplierName: supplier, items };
+                            htmlOutput += this.generators.generateOrderExecutionHTML(orderData);
+                        }
+
+                        this.ui.openInNewTab("Order Execution Details", htmlOutput, true);
+                    },
+                    
+                    onPaymentApprovalClick() {
+                        this.processApproval("Payment Approval");
+                    },
+                    
+                    onCreateClaimFormClick() {
+                        const selectedRows = this.utils.getSelectedRowsData();
+                        if (selectedRows.length === 0) { this.ui.showMessageBox("Info", "Please select rows to create a Claim Form."); return; }
+                        const supplierCol = this.utils.findExcelColumn("Supplier");
+                        if (!supplierCol) { this.ui.showMessageBox("Error", "The 'Supplier' column is required but was not found."); return; }
+                        const groupedBySupplier = this.utils.groupRowsByColumn(selectedRows, "Supplier");
+                        if (Object.keys(groupedBySupplier).length === 0) { this.ui.showMessageBox("Warning", "No valid suppliers found."); return; }
+                        
+                        let allClaimFormsOutput = "";
+                        for (const supplierName in groupedBySupplier) {
+                            const supplierRows = groupedBySupplier[supplierName];
+                            const claimData = this.generators.aggregateDataForClaimForm(supplierName, supplierRows);
+                            if (claimData) {
+                               allClaimFormsOutput += this.generators.generateClaimFormHTML(claimData);
+                            }
+                        }
+                        
+                        if (allClaimFormsOutput) {
+                            this.ui.showPdfPreview(allClaimFormsOutput);
+                        }
+                    },
+                    
+                    async onSavePdfClick() {
+                        const { jsPDF } = window.jspdf;
+                        const content = App.elements.pdfPreview.content;
+                        const saveBtn = App.elements.pdfPreview.saveBtn;
+                        const initialBtnText = saveBtn.textContent;
+                        
+                        saveBtn.disabled = true;
+                        saveBtn.textContent = 'Generating...';
+
+                        try {
+                            const pdf = new jsPDF('p', 'mm', 'a4');
+                            const pages = content.querySelectorAll('.claim-form-container');
+                            
+                            for (let i = 0; i < pages.length; i++) {
+                                const page = pages[i];
+                                const canvas = await html2canvas(page, {
+                                    scale: 2,
+                                    useCORS: true,
+                                });
+                                
+                                const imgData = canvas.toDataURL('image/png');
+                                const imgProps = pdf.getImageProperties(imgData);
+                                const pdfWidth = pdf.internal.pageSize.getWidth();
+                                const pdfHeight = (imgProps.height * pdfWidth) / imgProps.width;
+                                
+                                if (i > 0) {
+                                    pdf.addPage();
+                                }
+                                pdf.addImage(imgData, 'PNG', 0, 0, pdfWidth, pdfHeight);
+                            }
+                            
+                            pdf.save('Claim-Forms.pdf');
+                        } catch (error) {
+                            console.error("Failed to generate PDF:", error);
+                            App.ui.showMessageBox("PDF Error", "Could not generate the PDF. " + error.message);
+                        } finally {
+                            saveBtn.disabled = false;
+                            saveBtn.textContent = initialBtnText;
+                        }
+                    },
+                },
+
+                ui: {
+                    showPdfPreview(htmlContent) {
+                        App.elements.pdfPreview.content.innerHTML = htmlContent;
+                        App.elements.pdfPreview.modal.classList.add('show');
+                        document.body.style.overflow = 'hidden';
+                    },
+                    hidePdfPreview() {
+                        App.elements.pdfPreview.modal.classList.remove('show');
+                        App.elements.pdfPreview.content.innerHTML = '';
+                        document.body.style.overflow = 'auto';
+                    },
+                    showMessageBox(title, content) {
+                        App.elements.messageBox.title.textContent = title;
+                        App.elements.messageBox.content.textContent = content;
+                        App.elements.messageBox.container.classList.add('show');
+                    },
+                    hideMessageBox() {
+                        App.elements.messageBox.container.classList.remove('show');
+                    },
+                    updateFileName(name) {
+                        App.elements.fileNameDisplay.textContent = name;
+                    },
+                    clearTable() {
+                        App.elements.tableHead.innerHTML = '';
+                        App.elements.tableBody.innerHTML = '<tr><td colspan="14" class="text-center py-8 text-gray-500">Upload an Excel file to view GRN data.</td></tr>';
+                    },
+                    populateTable(data) {
+                        App.elements.tableHead.innerHTML = '';
+                        App.elements.tableBody.innerHTML = '';
+                        App.state.supplierColorMap = {};
+                        App.state.currentColorIndex = 0;
+
+                        ["Select", ...App.config.dataColumnHeadings].forEach(heading => {
+                            const th = document.createElement('th');
+                            th.textContent = heading;
+                            App.elements.tableHead.appendChild(th);
+                        });
+
+                        data.forEach((row, rowIndex) => {
+                            const tr = App.elements.tableBody.insertRow();
+                            let supplierName = "";
+                            const checkboxCell = tr.insertCell();
+                            checkboxCell.innerHTML = `<input type="checkbox" class="form-checkbox h-4 w-4 text-blue-600 rounded focus:ring-blue-500" data-row-index="${rowIndex}">`;
+
+                            App.config.dataColumnHeadings.forEach(heading => {
+                                const td = tr.insertCell();
+                                const excelColName = App.utils.findExcelColumn(heading);
+                                let rawValue = (excelColName && row.hasOwnProperty(excelColName)) ? row[excelColName] : "";
+                                let formattedValue = App.utils.formatValue(rawValue, heading);
+                                td.textContent = formattedValue;
+                                if (heading === "Supplier") {
+                                    supplierName = formattedValue;
+                                }
+                            });
+                            
+                            if (supplierName) {
+                                tr.style.backgroundColor = App.utils.getSupplierColor(supplierName);
+                            }
+                        });
+                    },
+                    openInNewTab(title, content, isHtml = false) {
+                        const newTab = window.open('', '_blank');
+                        if (!newTab) { this.showMessageBox("Error", "Could not open a new tab. Please disable your pop-up blocker."); return; }
+                        let bodyContent = isHtml ? content : `<h1 class="text-2xl font-bold mb-4">${title}</h1><pre style="white-space: pre-wrap; word-wrap: break-word; background: #fff; padding: 1rem; border-radius: 0.5rem;">${content}</pre>`;
+                        let styles = isHtml ? 
+                            `
+                            <script src="https://cdn.tailwindcss.com"><\/script>
+                            <style>
+                                @import url('https://rsms.me/inter/inter.css');
+                                body { font-family: 'Inter', sans-serif; background-color: #f3f4f6; padding: 1.5rem; }
+                            </style>
+                            ` : 
+                            `
+                            <style>
+                                body { font-family: monospace, sans-serif; background-color: #f4f4f4; color: #333; padding: 20px; } 
+                                h1 { font-size: 1.5rem; font-weight: bold; margin-bottom: 1rem; }
+                                pre { background-color: #fff; padding: 15px; border-radius: 5px; border: 1px solid #ddd; }
+                            </style>
+                            `;
+                        newTab.document.write(`<!DOCTYPE html><html><head><title>${title}</title>${styles}</head><body><div class="container mx-auto">${bodyContent}</div></body></html>`);
+                        newTab.document.close();
+                    }
+                },
+
+                utils: {
+                    normalizeColumnName(name) { return String(name).toLowerCase().trim().replace(/[\/\-\.]/g, ' ').replace(/#/g, 'no'); },
+                    findExcelColumn(targetHeading) { const normalizedMap = new Map(); App.state.rawHeaders.forEach(col => normalizedMap.set(this.normalizeColumnName(col), col)); const possibleNames = App.config.excelColumnMap[this.normalizeColumnName(targetHeading)] || [targetHeading]; for (const name of possibleNames) { const normalizedName = this.normalizeColumnName(name); if (normalizedMap.has(normalizedName)) { return normalizedMap.get(normalizedName); } } return null; },
+                    formatValue(value, heading) { if (value === null || value === undefined || value === "") return ""; if (App.config.dateColumns.includes(heading)) return this.formatDate(value); if (App.config.monetaryColumns.includes(heading)) return this.formatMonetary(value); return String(value); },
+                    formatDate(dateValue) { try { if (!dateValue) return ""; let date = (dateValue instanceof Date) ? dateValue : new Date(dateValue); if (isNaN(date.getTime()) && typeof dateValue === 'number') { const excelEpoch = new Date(Date.UTC(1899, 11, 30)); date = new Date(excelEpoch.getTime() + dateValue * 86400000); } if (isNaN(date.getTime())) return String(dateValue); const day = String(date.getUTCDate()).padStart(2, '0'); const month = String(date.getUTCMonth() + 1).padStart(2, '0'); const year = date.getUTCFullYear(); return `${day}.${month}.${year}`; } catch (e) { return String(dateValue); } },
+                    formatMonetary(value) { const num = parseFloat(value); if (isNaN(num)) return String(value); return num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); },
+                    getSupplierColor(supplierName) { if (!(supplierName in App.state.supplierColorMap)) { const color = App.config.colorPalette[App.state.currentColorIndex]; App.state.supplierColorMap[supplierName] = color; App.state.currentColorIndex = (App.state.currentColorIndex + 1) % App.config.colorPalette.length; } return App.state.supplierColorMap[supplierName]; },
+                    getSelectedRowsData() { const selectedData = []; const checkboxes = App.elements.tableBody.querySelectorAll('input[type="checkbox"]:checked'); checkboxes.forEach(cb => { const rowIndex = parseInt(cb.dataset.rowIndex, 10); if (App.state.loadedData[rowIndex]) { selectedData.push(App.state.loadedData[rowIndex]); } }); return selectedData; },
+                    groupRowsByColumn(rows, displayHeading) { const grouped = {}; const excelCol = this.findExcelColumn(displayHeading); if (!excelCol) { return {}; } rows.forEach(row => { const value = row[excelCol] || 'Unknown'; if (!grouped[value]) grouped[value] = []; grouped[value].push(row); }); return grouped; },
+                    calculateOrderFinancials(items, deductStampDuty = true) { const amountCol = this.findExcelColumn("Amount"); const vatCol = this.findExcelColumn("VAT Available (Yes / No)"); const stampDutyCol = this.findExcelColumn("Stamp Duty Applicable"); const totalExcVAT = items.reduce((sum, item) => sum + parseFloat(item[amountCol] || 0), 0); const isVatApplicable = items.length > 0 && String(items[0][vatCol] || 'no').toLowerCase() === 'yes'; const isStampDutyApplicable = items.length > 0 && String(items[0][stampDutyCol] || 'no').toLowerCase() === 'yes'; const vatAmount = isVatApplicable ? totalExcVAT * 0.18 : 0; const totalIncVAT = totalExcVAT + vatAmount; const stampDuty = (deductStampDuty && isStampDutyApplicable && totalIncVAT >= 25000) ? 25.00 : 0; const netAmountPayable = totalIncVAT - stampDuty; return { totalExcVAT, vatAmount, stampDuty, totalIncVAT, netAmountPayable }; },
+                },
+
+                generators: {
+                    amountToWords(num) { if (typeof num !== 'number' || isNaN(num)) return 'Invalid Number'; num = Math.round(num * 100) / 100; const integerPart = Math.floor(num); const decimalPart = Math.round((num - integerPart) * 100); const units = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine']; const teens = ['Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen']; const tens = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety']; const scales = ['', 'Thousand', 'Million', 'Billion']; function convertGroup(n) { let str = ''; if (n >= 100) { str += units[Math.floor(n / 100)] + ' Hundred '; n %= 100; } if (n >= 10 && n <= 19) { str += teens[n - 10]; } else { if (n >= 20) { str += tens[Math.floor(n / 10)] + ' '; n %= 10; } if (n > 0) { str += units[n]; } } return str.trim(); } let words; if (integerPart === 0) words = 'Zero'; else { let tempNum = integerPart; let parts = []; for (let i = 0; tempNum > 0; i++) { if (tempNum % 1000 !== 0) { parts.push(convertGroup(tempNum % 1000) + ' ' + scales[i]); } tempNum = Math.floor(tempNum / 1000); } words = parts.reverse().join(' ').trim(); } let result = 'Rupees ' + words; if (decimalPart > 0) { result += ' and ' + convertGroup(decimalPart) + ' Cents'; } return result + ' Only'; },
+                    
+                    generateOrderExecutionHTML({ orderNumber, orderDate, supplierName, items }) {
+                        const grrDateCol = App.utils.findExcelColumn("GRR Date");
+                        const grrNoCol = App.utils.findExcelColumn("GRR No");
+                        const qtyCol = App.utils.findExcelColumn("Qty");
+                        const unitCol = App.utils.findExcelColumn("Unit");
+                        const rateCol = App.utils.findExcelColumn("Rate");
+                        const amountCol = App.utils.findExcelColumn("Amount");
+                        const financials = App.utils.calculateOrderFinancials(items, false);
+
+                        const itemsHtml = items.map(item => `
+                            <tr class="hover:bg-gray-50">
+                                <td class="p-3 border-b">${App.utils.formatDate(item[grrDateCol] || '')}</td>
+                                <td class="p-3 border-b">${String(item[grrNoCol] || '')}</td>
+                                <td class="p-3 border-b text-right">${App.utils.formatMonetary(item[qtyCol] || 0)}</td>
+                                <td class="p-3 border-b">${String(item[unitCol] || '')}</td>
+                                <td class="p-3 border-b text-right">${App.utils.formatMonetary(item[rateCol] || 0)}</td>
+                                <td class="p-3 border-b text-right">${App.utils.formatMonetary(item[amountCol] || 0)}</td>
+                            </tr>
+                        `).join('');
+
+                        return `
+                            <div class="bg-white rounded-xl shadow-lg p-6 mb-8">
+                                <h2 class="text-2xl font-bold text-gray-800 mb-2">Order Execution: ${supplierName}</h2>
+                                <p class="text-gray-600 mb-4"><strong>Order No:</strong> ${orderNumber} | <strong>Order Date:</strong> ${App.utils.formatDate(orderDate)}</p>
+                                <table class="w-full text-sm">
+                                    <thead class="bg-gray-100">
+                                        <tr>
+                                            <th class="p-3 text-left font-semibold text-gray-700">GRR Date</th>
+                                            <th class="p-3 text-left font-semibold text-gray-700">GRR No</th>
+                                            <th class="p-3 text-right font-semibold text-gray-700">Qty</th>
+                                            <th class="p-3 text-left font-semibold text-gray-700">Unit</th>
+                                            <th class="p-3 text-right font-semibold text-gray-700">Rate</th>
+                                            <th class="p-3 text-right font-semibold text-gray-700">Amount</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody class="divide-y divide-gray-200">
+                                        ${itemsHtml}
+                                    </tbody>
+                                    <tfoot class="bg-gray-50">
+                                        <tr>
+                                            <td colspan="5" class="p-3 text-right font-semibold text-gray-800">Total (Excl. VAT)</td>
+                                            <td class="p-3 text-right font-semibold text-gray-800">${App.utils.formatMonetary(financials.totalExcVAT)}</td>
+                                        </tr>
+                                        <tr>
+                                            <td colspan="5" class="p-3 text-right font-semibold text-gray-800">VAT (18%)</td>
+                                            <td class="p-3 text-right font-semibold text-gray-800">${App.utils.formatMonetary(financials.vatAmount)}</td>
+                                        </tr>
+                                        <tr class="bg-gray-200">
+                                            <td colspan="5" class="p-3 text-right font-bold text-gray-900">Total (Incl. VAT)</td>
+                                            <td class="p-3 text-right font-bold text-gray-900">${App.utils.formatMonetary(financials.totalIncVAT)}</td>
+                                        </tr>
+                                    </tfoot>
+                                </table>
+                            </div>
+                        `;
+                    },
+
+                    aggregateDataForClaimForm(supplierName, rows) { const requiredCols = ["Subject", "File No / My No", "Order No", "Order Date", "GRR No", "GRR Date", "Goods", "Qty", "Unit", "Rate", "Amount", "VAT Available (Yes / No)", "Stamp Duty Applicable"]; const missingCols = requiredCols.filter(c => !App.utils.findExcelColumn(c)); if (missingCols.length > 0) { App.ui.showMessageBox("Missing Columns", `Cannot generate claim form. Missing: ${missingCols.join(', ')}`); return null; } const cols = Object.fromEntries(requiredCols.map(c => [c.replace(/[^a-zA-Z0-9]/g, ''), App.utils.findExcelColumn(c)])); const claimSubject = rows.length > 0 ? String(rows[0][cols.Subject] || 'Goods/Services') : ''; const fileInfos = new Set(); const grnInfos = new Set(); rows.forEach(row => { const fileNo = String(row[cols.FileNoMyNo] || ''); const orderNo = String(row[cols.OrderNo] || ''); const orderDate = App.utils.formatDate(row[cols.OrderDate] || ''); const fileInfoParts = []; if (fileNo) fileInfoParts.push(fileNo); if (orderNo) fileInfoParts.push(orderNo); if (orderDate) fileInfoParts.push(orderDate); if (fileInfoParts.length > 0) { fileInfos.add(fileInfoParts.join(' / ')); } const grrNo = String(row[cols.GRRNo] || ''); const grrDate = App.utils.formatDate(row[cols.GRRDate] || ''); const grnInfoParts = []; if (grrNo) grnInfoParts.push(grrNo); if (grrDate) grnInfoParts.push(grrDate); if (grnInfoParts.length > 0) { grnInfos.add(grnInfoParts.join(' / ')); } }); return { supplierName, claimSubject, fileInfos: Array.from(fileInfos).sort(), grnInfos: Array.from(grnInfos).sort(), itemsForServiceTable: rows, financials: App.utils.calculateOrderFinancials(rows) }; },
+                    
+                    // MODIFIED FUNCTION START
+                    generateClaimFormHTML({ supplierName, claimSubject, fileInfos, grnInfos, itemsForServiceTable, financials }) {
+                        const goodsCol = App.utils.findExcelColumn("Goods");
+                        const unitCol = App.utils.findExcelColumn("Unit");
+                        const qtyCol = App.utils.findExcelColumn("Qty");
+                        const rateCol = App.utils.findExcelColumn("Rate");
+                        const amountCol = App.utils.findExcelColumn("Amount");
+
+                        const itemsHtml = itemsForServiceTable.map(item => `
+                            <tr class="break-inside-avoid">
+                                <td class="p-2 border align-top">${String(item[goodsCol] || '')}</td>
+                                <td class="p-2 border align-top">${String(item[unitCol] || '')}</td>
+                                <td class="p-2 border text-right align-top">${App.utils.formatMonetary(item[qtyCol] || 0)}</td>
+                                <td class="p-2 border text-right align-top">${App.utils.formatMonetary(item[rateCol] || 0)}</td>
+                                <td class="p-2 border text-right align-top">${App.utils.formatMonetary(item[amountCol] || 0)}</td>
+                            </tr>
+                        `).join('');
+
+                        return `
+                            <div class="claim-form-container p-6 w-full max-w-4xl mx-auto rounded-lg shadow-lg">
+                                <h1 class="text-2xl font-bold text-center mb-6">Claim Form</h1>
+                                <p class="mb-4"><strong>Name of Claimant:</strong> <span class="font-normal">${supplierName}</span></p>
+                                
+                                <table class="w-full text-sm mb-4 border-collapse">
+                                    <thead>
+                                        <tr>
+                                            <th class="p-2 border text-left font-semibold">Date</th>
+                                            <th class="p-2 border text-left font-semibold">Program No</th>
+                                            <th class="p-2 border text-left font-semibold">Project No</th>
+                                            <th class="p-2 border text-left font-semibold">Accounts Code</th>
+                                            <th class="p-2 border text-right font-semibold">Rupees</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        <tr>
+                                            <td class="p-2 border">${App.utils.formatDate(new Date())}</td>
+                                            <td class="p-2 border"></td>
+                                            <td class="p-2 border"></td>
+                                            <td class="p-2 border">Stores A/C</td>
+                                            <td class="p-2 border text-right">${App.utils.formatMonetary(financials.totalExcVAT)}</td>
+                                        </tr>
+                                        <tr>
+                                            <td colspan="4" class="p-2 border">Being the Payment of Purchase for ${claimSubject}</td>
+                                            <td class="p-2 border text-right"></td>
+                                        </tr>
+                                        <tr>
+                                            <td colspan="4" class="p-2 border">VAT</td>
+                                            <td class="p-2 border text-right">${App.utils.formatMonetary(financials.vatAmount)}</td>
+                                        </tr>
+                                        <tr class="font-bold">
+                                            <td colspan="4" class="p-2 border">Total Debits</td>
+                                            <td class="p-2 border text-right">${App.utils.formatMonetary(financials.totalIncVAT)}</td>
+                                        </tr>
+                                        <tr>
+                                            <td colspan="4" class="p-2 border">Stamp Duty</td>
+                                            <td class="p-2 border text-right">${App.utils.formatMonetary(financials.stampDuty)}</td>
+                                        </tr>
+                                        <tr class="font-bold">
+                                            <td colspan="4" class="p-2 border">Net Amount for Payment</td>
+                                            <td class="p-2 border text-right">${App.utils.formatMonetary(financials.netAmountPayable)}</td>
+                                        </tr>
+                                    </tbody>
+                                </table>
+
+                                <div class="p-2 border mb-4 text-sm">
+                                    <strong>Amount in Words:</strong> ${this.amountToWords(financials.totalExcVAT)}
+                                </div>
+
+                                <table class="w-full text-sm table-fixed mb-4">
+                                    <thead>
+                                        <tr class="bg-gray-100">
+                                            <th class="p-2 border w-2/5 text-left font-semibold">Nature of Service Rendered</th>
+                                            <th class="p-2 border text-left font-semibold">Unit</th>
+                                            <th class="p-2 border text-right font-semibold">Quantity</th>
+                                            <th class="p-2 border text-right font-semibold">Rate per Unit</th>
+                                            <th class="p-2 border text-right font-semibold">Amount Claimed</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody class="break-words">
+                                        ${itemsHtml}
+                                    </tbody>
+                                    <tfoot>
+                                        <tr class="font-semibold bg-gray-50">
+                                            <td colspan="4" class="p-2 border text-right">Total (Exc VAT)</td>
+                                            <td class="p-2 border text-right">${App.utils.formatMonetary(financials.totalExcVAT)}</td>
+                                        </tr>
+                                        <tr class="font-semibold bg-gray-50">
+                                            <td colspan="4" class="p-2 border text-right">VAT</td>
+                                            <td class="p-2 border text-right">${App.utils.formatMonetary(financials.vatAmount)}</td>
+                                        </tr>
+                                        <tr class="font-bold bg-gray-100">
+                                            <td colspan="4" class="p-2 border text-right">Total (Including VAT)</td>
+                                            <td class="p-2 border text-right">${App.utils.formatMonetary(financials.totalIncVAT)}</td>
+                                        </tr>
+                                    </tfoot>
+                                </table>
+
+                                <div class="mt-6 p-2 border text-sm">
+                                    <p><strong>File No:</strong> ${fileInfos.join(', ')}</p>
+                                </div>
+                                <div class="mt-2 p-2 border text-sm">
+                                    <p><strong>Amount in Words (Net Payable):</strong> ${this.amountToWords(financials.netAmountPayable)}</p>
+                                </div>
+                                <div class="mt-2 p-2 border text-sm">
+                                    <p><strong>GRN:</strong> ${grnInfos.join(', ')}</p>
+                                </div>
+                            </div>
+                        `;
+                    }
+                    // MODIFIED FUNCTION END
+                },
+                
+                processApproval(type) {
+                    const selectedRows = this.utils.getSelectedRowsData();
+                    if (selectedRows.length === 0) { this.ui.showMessageBox("Info", `Please select at least one row for ${type}.`); return; }
+                    const requiredCols = ["Supplier", "Order No", "Order Date", "GRR No", "GRR Date", "Amount"];
+                    if (requiredCols.some(c => !this.utils.findExcelColumn(c))) { this.ui.showMessageBox("Error", `Required columns (${requiredCols.join(', ')}) not found.`); return; }
+                    
+                    const groupedBySupplier = this.utils.groupRowsByColumn(selectedRows, "Supplier");
+                    
+                    let allApprovalsHTML = '';
+
+                    for (const supplierName in groupedBySupplier) {
+                        let tableBodyRows = '';
+                        const supplierItems = groupedBySupplier[supplierName];
+                        const ordersForSupplier = this.utils.groupRowsByColumn(supplierItems, "Order No");
+                        
+                        let supplierTotalExcVAT = 0;
+                        let supplierVatAmount = 0;
+                        let supplierTotalIncVAT = 0;
+
+                        for (const orderNo in ordersForSupplier) {
+                            const orderItems = ordersForSupplier[orderNo];
+                            const firstItem = orderItems[0];
+                            const orderDate = this.utils.formatDate(firstItem[this.utils.findExcelColumn("Order Date")]);
+                            const grrNo = firstItem[this.utils.findExcelColumn("GRR No")];
+                            const grrDate = this.utils.formatDate(firstItem[this.utils.findExcelColumn("GRR Date")]);
+                            const financials = this.utils.calculateOrderFinancials(orderItems, false);
+                            
+                            supplierTotalExcVAT += financials.totalExcVAT;
+                            supplierVatAmount += financials.vatAmount;
+                            supplierTotalIncVAT += financials.totalIncVAT;
+
+                            tableBodyRows += `
+                                <tr class="hover:bg-gray-50">
+                                    <td class="p-3 border-b">${orderNo} / ${orderDate}</td>
+                                    <td class="p-3 border-b">${grrNo} / ${grrDate}</td>
+                                    <td class="p-3 border-b text-right">${this.utils.formatMonetary(financials.totalExcVAT)}</td>
+                                </tr>
+                            `;
+                        }
+
+                        allApprovalsHTML += `
+                            <div class="bg-white rounded-xl shadow-lg p-6 mb-8">
+                                <h2 class="text-2xl font-bold text-gray-800 mb-4">${type} for: ${supplierName}</h2>
+                                <table class="w-full text-sm">
+                                    <thead class="bg-gray-100">
+                                        <tr>
+                                            <th class="p-3 text-left font-semibold text-gray-700">Order No / Date</th>
+                                            <th class="p-3 text-left font-semibold text-gray-700">GRN No / Date</th>
+                                            <th class="p-3 text-right font-semibold text-gray-700">Total (Excl. VAT)</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody class="divide-y divide-gray-200">
+                                        ${tableBodyRows}
+                                    </tbody>
+                                    <tfoot class="bg-gray-50">
+                                        <tr>
+                                            <td colspan="2" class="p-3 text-right font-semibold text-gray-800">Total (Excl. VAT):</td>
+                                            <td class="p-3 text-right font-semibold text-gray-800">${this.utils.formatMonetary(supplierTotalExcVAT)}</td>
+                                        </tr>
+                                        <tr>
+                                            <td colspan="2" class="p-3 text-right font-semibold text-gray-800">VAT (18%):</td>
+                                            <td class="p-3 text-right font-semibold text-gray-800">${this.utils.formatMonetary(supplierVatAmount)}</td>
+                                        </tr>
+                                        <tr class="bg-gray-200">
+                                            <td colspan="2" class="p-3 text-right font-bold text-gray-900">Total (Incl. VAT):</td>
+                                            <td class="p-3 text-right font-bold text-gray-900">${this.utils.formatMonetary(supplierTotalIncVAT)}</td>
+                                        </tr>
+                                    </tfoot>
+                                </table>
+                            </div>
+                        `;
+                    }
+                    this.ui.openInNewTab(`${type}s`, allApprovalsHTML, true);
+                }
+            };
+
+            App.init();
+        });
+    </script>
+</body>
+</html>
